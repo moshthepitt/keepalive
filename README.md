@@ -18,9 +18,11 @@ This symlinks `~/.local/bin/keepalive`, installs the icons, and enables a `syste
 
 - **Left-click** - toggle on or off (remembers whichever combination you last had active).
 - **Middle-click** - cycle through Sleep + Screen, Sleep only, and Off.
-- **Right-click** - separate checkboxes for sleep and screen dimming, start-on-login, notifications, and quit.
+- **Right-click** - separate checkboxes for sleep and screen dimming, **Turn Off Monitor (Keep PC Awake)**, start-on-login, notifications, and quit.
 
 The cup icon changes with the mode: solid cup with blue steam for both, half cup with amber steam for sleep only, outline with a blue dot for screen only, and a muted slashed cup when off.
+
+**Turn Off Monitor (Keep PC Awake)** makes sure sleep stays blocked, waits a second so your mouse release does not wake the display right back up, and calls `kscreen-doctor --dpms off`. Move the mouse or tap a key to wake it again.
 
 If KDE tucks the icon behind the `^` tray arrow, right-click `^`, open **Configure System Tray** > **Entries**, and set **KeepAlive** to **Always shown**.
 
@@ -32,10 +34,11 @@ If you prefer a keyboard shortcut (like Omarchy's `Super + Ctrl + I`), bind `kee
 keepalive toggle            # toggle on/off
 keepalive toggle sleep      # flip sleep blocking only
 keepalive toggle screen     # flip screen dimming/lock only
+keepalive screen-off        # turn off monitor after 1s, keep PC awake (--lock optional)
 keepalive status --json     # machine-readable state
 ```
 
-Run `keepalive --help` for the rest of the flags (`on`, `off`, `quit`, `daemon`). Logs live in `journalctl --user -u keepalive.service`.
+Run `keepalive --help` for the rest of the flags (`on`, `off`, `screen-on`, `quit`, `daemon`). Logs live in `journalctl --user -u keepalive.service`.
 
 ## Tests
 

@@ -14,6 +14,7 @@ from gi.repository import GLib
 
 from .config import Config
 from .dbusmenu import DBusMenuObject, MenuItem
+from .display import DisplayController
 from .inhibitor import InhibitorManager
 from .notifications import Notifier
 from .state import KeepAliveState
@@ -58,6 +59,7 @@ class KeepAliveDaemon(dbus.service.Object):
         super().__init__(bus, DAEMON_PATH)
 
         self._inhibitor = InhibitorManager(bus)
+        self._display = DisplayController(bus)
         self._notifier = Notifier(bus, self._icons_dir)
         self._menu = DBusMenuObject(bus, self._build_menu_items, str(self._icons_dir))
         self._tray = StatusNotifierItem(
@@ -114,6 +116,12 @@ class KeepAliveDaemon(dbus.service.Object):
         if self._state.set_flags(sleep=False, screen=False):
             self._apply_and_refresh(notify=True)
 
+    def _handle_screen_off(self, *, delay_ms: int = 1000, lock: bool = False) -> None:
+        if not self._state.sleep:
+            self._state.set_flags(sleep=True)
+            self._apply_and_refresh(notify=False)
+        self._display.schedule_screen_off(delay_ms=delay_ms, lock=lock)
+
     def _handle_toggle_start_active(self) -> None:
         self._config.start_active = not self._config.start_active
         self._config.save()
@@ -126,6 +134,7 @@ class KeepAliveDaemon(dbus.service.Object):
 
     def shutdown(self) -> None:
         log.info("Shutting down KeepAlive")
+        self._display.cancel_pending()
         self._inhibitor.release_all()
         if self._loop.is_running():
             self._loop.quit()
@@ -161,11 +170,16 @@ class KeepAliveDaemon(dbus.service.Object):
             ),
             MenuItem(
                 item_id=21,
+                label="Turn Off Monitor (Keep PC Awake)",
+                on_click=self._handle_screen_off,
+            ),
+            MenuItem(
+                item_id=22,
                 label="Allow Sleep & Dimming (Off)",
                 enabled=self._state.active,
                 on_click=self._handle_set_all_off,
             ),
-            MenuItem(item_id=22, item_type="separator"),
+            MenuItem(item_id=23, item_type="separator"),
             MenuItem(
                 item_id=30,
                 label="Start Active on Login",
@@ -221,6 +235,16 @@ class KeepAliveDaemon(dbus.service.Object):
     def SetState(self, sleep: bool, screen: bool) -> str:
         if self._state.set_flags(sleep=bool(sleep), screen=bool(screen)):
             self._apply_and_refresh(notify=True)
+        return self._status_json()
+
+    @dbus.service.method(DAEMON_IFACE, in_signature="ib", out_signature="s")
+    def ScreenOff(self, delay_ms: int, lock: bool) -> str:
+        self._handle_screen_off(delay_ms=int(delay_ms), lock=bool(lock))
+        return self._status_json()
+
+    @dbus.service.method(DAEMON_IFACE, in_signature="", out_signature="s")
+    def ScreenOn(self) -> str:
+        self._display.turn_on()
         return self._status_json()
 
     @dbus.service.method(DAEMON_IFACE, in_signature="", out_signature="")

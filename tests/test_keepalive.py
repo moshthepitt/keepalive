@@ -13,6 +13,7 @@ import dbus
 from keepalive.cli import build_parser
 from keepalive.config import Config
 from keepalive.dbusmenu import MenuItem
+from keepalive.display import DisplayController, lock_session, set_dpms
 from keepalive.icons import IconCache, rgba_to_argb_bytes
 from keepalive.inhibitor import (
     POWER_BUS,
@@ -144,6 +145,62 @@ class TestMenuAndCLI(unittest.TestCase):
         self.assertEqual(parser.parse_args(["toggle", "screen"]).target, "screen")
         self.assertTrue(parser.parse_args(["on", "--sleep-only"]).sleep_only)
         self.assertEqual(parser.parse_args(["status", "--json"]).command, "status")
+
+        screen_off = parser.parse_args(["screen-off", "--delay", "0.5", "--lock"])
+        self.assertEqual(screen_off.command, "screen-off")
+        self.assertAlmostEqual(screen_off.delay, 0.5)
+        self.assertTrue(screen_off.lock)
+        self.assertEqual(parser.parse_args(["screen-on"]).command, "screen-on")
+
+
+class TestDisplay(unittest.TestCase):
+    def test_set_dpms_invokes_kscreen_doctor(self) -> None:
+        with (
+            mock.patch("keepalive.display.shutil.which", return_value="/usr/bin/kscreen-doctor"),
+            mock.patch("keepalive.display.subprocess.Popen") as popen,
+        ):
+            self.assertTrue(set_dpms("off"))
+            popen.assert_called_once()
+            self.assertEqual(popen.call_args.args[0], ["/usr/bin/kscreen-doctor", "--dpms", "off"])
+
+    def test_set_dpms_rejects_invalid_state(self) -> None:
+        with self.assertRaises(ValueError):
+            set_dpms("standby")
+
+    def test_display_controller_immediate_with_lock(self) -> None:
+        fake_bus = mock.MagicMock()
+        ss_iface = mock.MagicMock()
+        with (
+            mock.patch("dbus.Interface", return_value=ss_iface),
+            mock.patch("keepalive.display.set_dpms", return_value=True) as dpms_mock,
+        ):
+            ctrl = DisplayController(fake_bus)
+            ctrl.schedule_screen_off(delay_ms=0, lock=True)
+            ss_iface.Lock.assert_called_once()
+            dpms_mock.assert_called_once_with("off")
+
+    def test_display_controller_schedules_and_cancels(self) -> None:
+        fake_bus = mock.MagicMock()
+        with (
+            mock.patch("keepalive.display.GLib.timeout_add", side_effect=[42, 43]) as timeout_mock,
+            mock.patch("keepalive.display.GLib.source_remove") as remove_mock,
+            mock.patch("keepalive.display.set_dpms", return_value=True) as dpms_mock,
+        ):
+            ctrl = DisplayController(fake_bus)
+            ctrl.schedule_screen_off(delay_ms=1000, lock=False)
+            timeout_mock.assert_called_once()
+            # Scheduling again cancels previous timer
+            ctrl.schedule_screen_off(delay_ms=500, lock=False)
+            remove_mock.assert_called_once_with(42)
+            # Waking cancels pending off timer and turns DPMS on
+            ctrl.turn_on()
+            remove_mock.assert_any_call(43)
+            dpms_mock.assert_called_once_with("on")
+
+    def test_lock_session_handles_dbus_error(self) -> None:
+        fake_bus = mock.MagicMock()
+        fake_bus.get_object.side_effect = dbus.DBusException("no screensaver")
+        self.assertFalse(lock_session(fake_bus))
 
 
 class TestIcons(unittest.TestCase):

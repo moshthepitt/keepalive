@@ -10,6 +10,7 @@ import dbus
 
 from . import __version__
 from .daemon import DAEMON_BUS, DAEMON_IFACE, DAEMON_PATH, run_daemon
+from .display import set_dpms
 
 
 def _get_daemon_iface() -> dbus.Interface:
@@ -64,6 +65,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="Show current status")
     p_status.add_argument("--json", action="store_true", help="Output status as JSON")
 
+    p_screen_off = sub.add_parser(
+        "screen-off",
+        help="Turn off monitor via DPMS while keeping the PC awake",
+    )
+    p_screen_off.add_argument(
+        "--delay",
+        type=float,
+        default=1.0,
+        help="Seconds to wait before turning off monitor (default: 1.0)",
+    )
+    p_screen_off.add_argument(
+        "--lock",
+        action="store_true",
+        help="Also lock the session before turning off the monitor",
+    )
+    p_screen_off.add_argument("--json", action="store_true", help="Output status as JSON")
+
+    p_screen_on = sub.add_parser("screen-on", help="Wake monitor via DPMS")
+    p_screen_on.add_argument("--json", action="store_true", help="Output status as JSON")
+
     sub.add_parser("quit", help="Stop the running tray daemon")
     return parser
 
@@ -74,6 +95,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command is None or args.command == "daemon":
         return run_daemon(verbose=getattr(args, "verbose", False))
+
+    if args.command == "screen-on":
+        try:
+            iface = _get_daemon_iface()
+            raw = str(iface.ScreenOn())
+            _print_status(raw, args.json)
+            return 0
+        except dbus.DBusException:
+            if set_dpms("on"):
+                if not args.json:
+                    print("Monitor wake requested.")
+                return 0
+            print("Failed to wake monitor.", file=sys.stderr)
+            return 1
 
     try:
         iface = _get_daemon_iface()
@@ -101,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
             _print_status(raw, args.json)
         elif args.command == "status":
             raw = str(iface.GetStatus())
+            _print_status(raw, args.json)
+        elif args.command == "screen-off":
+            delay_ms = max(0, int(round(args.delay * 1000)))
+            raw = str(iface.ScreenOff(delay_ms, bool(args.lock)))
             _print_status(raw, args.json)
         elif args.command == "quit":
             iface.Quit()
